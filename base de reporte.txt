@@ -1,0 +1,228 @@
+<?php
+// este es el archivo de anotacion original
+session_start();
+include 'db.php';
+
+if (!isset($_SESSION['id_usuario'])) { die("Error: Inicie sesión."); }
+
+$id_logueado = $_SESSION['id_usuario'];
+$rol_usuario = $_SESSION['rol'] ?? 'usuario';
+
+// 1. Datos del Auxiliar
+$cedula = $conn->real_escape_string($_GET['cedula'] ?? '');
+$res_aux = $conn->query("SELECT * FROM auxiliares WHERE cedula = '$cedula'");
+$auxiliar = $res_aux->fetch_assoc();
+if (!$auxiliar) { die("Error: Auxiliar no encontrado."); }
+$id_auxiliar = $auxiliar['id_auxiliar'];
+
+// 2. LÓGICA DE FILTRADO (ACTUALIZADA PARA OMITIR PAPELERA)
+$condiciones = [];
+$condiciones[] = "id_auxiliar = '$id_auxiliar'";
+// ESTA ES LA LÍNEA CLAVE: Solo registros que NO estén eliminados
+$condiciones[] = "eliminado = 0"; 
+
+if ($rol_usuario === 'admin' || $rol_usuario === 'superadmin') {
+    if (isset($_GET['usuarios_filtro']) && is_array($_GET['usuarios_filtro']) && !empty(array_filter($_GET['usuarios_filtro']))) {
+        $ids_seguros = array_map('intval', $_GET['usuarios_filtro']);
+        $condiciones[] = "id_usuario IN (" . implode(',', $ids_seguros) . ")";
+    }
+} else {
+    // Si es un usuario estándar, solo ve lo que él mismo escribió y que no esté borrado
+    $condiciones[] = "id_usuario = '$id_logueado'";
+}
+
+$where_clause = " WHERE " . implode(" AND ", $condiciones);
+// Cambiado de ASC a DESC por si prefieres ver lo más reciente primero, 
+// o déjalo en ASC si es para el formato oficial de folio.
+$sql_anotaciones = "SELECT * FROM anotaciones $where_clause ORDER BY anio ASC, mes ASC, dia ASC";
+
+// 3. Ejecución y Paginación (Sin cambios, pero ahora filtrada)
+$anotaciones_array = [];
+$res_anot = $conn->query($sql_anotaciones);
+while($row = $res_anot->fetch_assoc()){ $anotaciones_array[] = $row; }
+
+$paginas = []; $pagina_actual = []; $capacidad_maxima = 3500; $espacio_ocupado = 0;
+
+foreach ($anotaciones_array as $anot) {
+    $texto_total = ($anot['tipo_registro'] ?? '') . ($anot['asunto'] ?? '') . ($anot['descripcion'] ?? '');
+    $espacio_anotacion = 600 + (strlen($texto_total) * 1.1);
+    if (($espacio_ocupado + $espacio_anotacion) > $capacidad_maxima && !empty($pagina_actual)) {
+        $paginas[] = $pagina_actual; $pagina_actual = []; $espacio_ocupado = 0;
+    }
+    $pagina_actual[] = $anot; $espacio_ocupado += $espacio_anotacion;
+}
+if (!empty($pagina_actual)) { $paginas[] = $pagina_actual; }
+?>
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Reporte Observador </title>
+    <style>
+        @page { size: 21.59cm 27.94cm; margin: 0; }
+        body { margin: 0; padding: 0; font-family: Arial, sans-serif; font-size: 10pt; }
+        
+        @media print {
+            .btn-flotante { display: none; }
+            .hoja { margin: 0; box-shadow: none; page-break-after: always; }
+        }
+
+        .hoja {
+            width: 21.59cm; height: 27.94cm; background: white;
+            margin: 0 auto; padding: 0.8cm; box-sizing: border-box;
+            display: flex; flex-direction: column;
+        }
+
+        /* TABLA DE DATOS - SIN LINEAS INTERNAS */
+        .tabla-datos {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed; 
+            border: 1px solid black;
+        }
+
+        .tabla-datos td {
+            border-left: 1px solid black;
+            border-right: 1px solid black;
+            border-top: none;
+            border-bottom: none;
+            vertical-align: top;
+            overflow: hidden;
+            word-wrap: break-word;
+        }
+
+        /* Encabezados con bordes completos */
+        .header-row td {
+            border: 1px solid black !important;
+            vertical-align: middle;
+            background: #fff;
+        }
+
+        .text-center { text-align: center; }
+        .bold { font-weight: bold; }
+
+        .cabecera-gris { 
+            background: #d9d9d9; 
+            text-align: center; 
+            font-weight: bold; 
+            padding: 5px; 
+            border: 1px solid black; 
+            border-bottom: none; 
+            font-size: 9pt;
+        }
+        
+        .firma-autoridad {
+            margin-top: 1.2cm;
+            text-align: center;
+            font-weight: bold;
+            font-size: 9pt;
+        }
+
+        .ultima-fila td {
+            border-bottom: 1px solid black !important;
+        }
+
+        .btn-flotante { 
+            position: fixed; top: 20px; left: 20px; padding: 10px 20px; 
+            background: #000; color: #fff; border-radius: 5px; 
+            cursor: pointer; z-index: 1000; border: none;
+        }
+    </style>
+</head>
+<body>
+
+<button class="btn-flotante" onclick="window.print()">IMPRIMIR FORMATO</button>
+
+<?php if (empty($paginas)): ?>
+    <div style="padding: 50px; text-align: center;">
+        <h2>No hay registros para este auxiliar.</h2>
+    </div>
+<?php endif; ?>
+
+<?php foreach ($paginas as $index => $grupo): ?>
+<div class="hoja">
+    <table style="width:100%; border-collapse: collapse; border: 1px solid black; margin-bottom: 0.4cm;">
+        <tr>
+            <td style="width:3.8cm; border:1px solid black; padding:4px; font-weight:bold; font-size:8pt;">Página <?php echo $index + 1; ?></td>
+            <td rowspan="2" style="text-align:center; border:1px solid black; font-weight:bold; font-size:9pt; padding: 5px;">
+                PROCESO: DIRECCIONAMIENTO DEL TALENTO HUMANO
+            </td>
+            <td rowspan="4" style="text-align:center; width: 3cm; border:1px solid black;">
+                <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/50/Escudo_de_la_Polic%C3%ADa_Nacional_de_Colombia.svg/800px-Escudo_de_la_Polic%C3%ADa_Nacional_de_Colombia.svg.png" style="width: 1.1cm;"><br>
+                <b style="font-size: 6pt;">POLICÍA NACIONAL</b>
+            </td>
+        </tr>
+        <tr><td style="border:1px solid black; padding:4px; font-weight:bold; font-size:8pt;">Código: 1DH-FR-0027</td></tr>
+        <tr>
+            <td style="border:1px solid black; padding:4px; font-weight:bold; font-size:8pt;">FECHA: 11-12-2018</td>
+            <td rowspan="2" style="text-align:center; border:1px solid black; font-weight:normal; font-size:10pt; padding: 5px;">
+                OBSERVADOR DE COMPORTAMIENTO Y DESEMPEÑO AUXILIARES DE POLICÍA
+            </td>
+        </tr>
+        <tr><td style="border:1px solid black; padding:4px; font-weight:bold; font-size:8pt;">Versión: 0</td></tr>
+    </table>
+
+    <div class="cabecera-gris">
+        Continuación Observador Auxiliar de Policía: <?php echo $auxiliar['nombres']; ?> C.C. <?php echo $cedula; ?>
+    </div>
+
+    <table class="tabla-datos">
+        <colgroup>
+            <col style="width: 0.9cm;"> <col style="width: 0.9cm;"> <col style="width: 1.0cm;">
+            <col style="width: 8.2cm;">
+            <col style="width: 0.9cm;"> <col style="width: 0.9cm;"> <col style="width: 1.0cm;">
+            <col style="width: 3.2cm;">
+            <col style="width: 2.0cm;">
+        </colgroup>
+
+        <tr class="header-row bold text-center" style="font-size: 8pt; height: 0.6cm;">
+            <td colspan="3">FECHA</td>
+            <td rowspan="2" style="vertical-align: middle;">REGISTROS</td>
+            <td colspan="5" style="vertical-align: middle;">ENTERADO</td>
+        </tr>
+
+        <tr class="header-row bold text-center" style="font-size: 7.5pt; height: 0.6cm;">
+            <td>Día</td><td>Mes</td><td>Año</td>
+            <td>Día</td><td>Mes</td><td>Año</td>
+            <td>Firma evaluado</td>
+            <td>Procede Recurso</td>
+        </tr>
+
+        <?php 
+        $count = count($grupo);
+        foreach ($grupo as $i => $row): 
+            $es_ultima = ($i === $count - 1);
+        ?>
+        <tr class="<?php echo $es_ultima ? 'ultima-fila' : ''; ?>">
+            <td class="text-center" style="padding-top: 8px;"><?php echo $row['dia']; ?></td>
+            <td class="text-center" style="padding-top: 8px;"><?php echo $row['mes']; ?></td>
+            <td class="text-center" style="padding-top: 8px;"><?php echo $row['anio']; ?></td>
+            <td style="padding: 10px 8px; text-align: justify; font-size: 9.5pt;">
+                <b style="text-decoration: underline;"><?php echo $row['tipo_registro']; ?>:</b><br>
+                <?php if(!empty($row['asunto'])): ?><b>ASUNTO:</b> <?php echo $row['asunto']; ?><br><?php endif; ?>
+                <b>DETALLE:</b> <?php echo $row['descripcion']; ?><br>
+                <?php if(!empty($row['normativa'])): ?><i>Normativa: <?php echo $row['normativa']; ?></i><br><?php endif; ?>
+                
+                <div class="firma-autoridad">
+                    <?php echo $row['autoridad_nombre']; ?><br>
+                    <span style="font-weight: normal;"><?php echo $row['autoridad_cargo']; ?></span>
+                </div>
+                <div style="height: 15px;"></div>
+            </td>
+            <td class="text-center" style="padding-top: 8px;"><?php echo $row['dia_ent'] ?? ''; ?></td>
+            <td class="text-center" style="padding-top: 8px;"><?php echo $row['mes_ent'] ?? ''; ?></td>
+            <td class="text-center" style="padding-top: 8px;"><?php echo $row['anio_ent'] ?? ''; ?></td>
+            <td></td>
+            <td class="text-center bold" style="vertical-align: middle; font-size: 8pt;">SI / NO</td>
+        </tr>
+        <?php endforeach; ?>
+    </table>
+    
+    <div style="flex-grow: 1;"></div> 
+    <div style="text-align: center; font-size: 8pt; margin-top: 5px; font-weight: bold;">FORMATO NO CONTROLADO</div>
+</div>
+<?php endforeach; ?>
+
+</body>
+</html>
